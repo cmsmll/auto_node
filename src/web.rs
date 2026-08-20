@@ -1,23 +1,29 @@
 //! Web 可视化操作界面：axum 服务 + 静态页面 + 节点/事件 REST API
 
-use std::net::SocketAddr;
+use std::{
+    net::SocketAddr,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{AutoNode, Node, event::EventEnum};
 
-/// 数据文件路径：`AUTO_NODE_DATA_DIR` 目录下的 nodes.json，默认 `src/event/nodes.json`
+/// 运行状态标志：防止重复触发执行器
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// 数据文件路径：`AUTO_NODE_DATA_DIR` 目录下的 nodes.json，默认 `src/static/nodes.json`
 fn data_file_path() -> std::path::PathBuf {
     match std::env::var("AUTO_NODE_DATA_DIR") {
         Ok(dir) => std::path::PathBuf::from(dir).join("nodes.json"),
-        Err(_) => std::path::PathBuf::from("src/event/nodes.json"),
+        Err(_) => std::path::PathBuf::from("src/static/nodes.json"),
     }
 }
 
@@ -114,6 +120,19 @@ async fn update_node(
     Ok(Json(detail))
 }
 
+/// 触发 AutoNode 执行器：在独立线程运行 `an.run()`。
+/// 已在运行（含节点图无限循环）时返回 409。
+async fn run(State(an): State<AutoNode>) -> Result<StatusCode, StatusCode> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err(StatusCode::CONFLICT);
+    }
+    std::thread::spawn(move || {
+        an.run();
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// 启动 Web 服务。端口取环境变量 `AUTO_NODE_PORT`，默认 8080。
 ///
 /// 启动时若数据文件存在，则从文件加载 AutoNode 状态；否则使用传入的 `an`。
@@ -140,6 +159,7 @@ pub async fn serve(an: AutoNode) -> Result<(), std::io::Error> {
     let app = Router::new()
         .route("/api/nodes", get(list_nodes).post(create_node))
         .route("/api/nodes/{id}", get(get_node).put(update_node))
+        .route("/api/run", post(run))
         .fallback_service(
             ServeDir::new("static").not_found_service(ServeFile::new("static/index.html")),
         )
