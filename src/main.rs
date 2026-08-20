@@ -3,7 +3,8 @@ use auto_node::{
     event::{Goto, Interval, Print},
 };
 
-fn main() {
+#[tokio::main]
+async fn main() {
     let an = AutoNode::default();
     let p = Node {
         id: an.next_id(),
@@ -23,5 +24,6 @@ fn main() {
     an.add_node(p);
     an.add_node(i);
     println!("{}", serde_json::to_string_pretty(&an).unwrap());
-    an.run();
+
+    auto_node::web::serve(an).await.unwrap();
 }

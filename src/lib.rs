@@ -1,4 +1,5 @@
 pub mod event;
+pub mod web;
 
 use std::sync::{
     Arc,
@@ -47,6 +48,19 @@ impl AutoNode {
 
     pub fn get_node(&self, id: usize) -> Option<Arc<Node>> {
         self.inner.nodes.lock().get(&id).cloned()
+    }
+
+    /// 返回全部节点的副本（按 id 升序）
+    pub fn nodes(&self) -> Vec<Node> {
+        let mut nodes: Vec<Node> = self
+            .inner
+            .nodes
+            .lock()
+            .values()
+            .map(|node| (**node).clone())
+            .collect();
+        nodes.sort_unstable_by_key(|node| node.id);
+        nodes
     }
 }
 
