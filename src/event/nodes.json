@@ -1,0 +1,45 @@
+{
+  "start": 1,
+  "count": 3,
+  "nodes": [
+    {
+      "id": 0,
+      "name": "text",
+      "events": [
+        {
+          "Print": {
+            "message": "Hello, World!"
+          }
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "name": "interval",
+      "events": [
+        {
+          "Interval": {
+            "interval": 1000,
+            "node_id": 0
+          }
+        },
+        {
+          "Goto": {
+            "node_id": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "持久化测试",
+      "events": [
+        {
+          "Print": {
+            "message": "数据已持久化"
+          }
+        }
+      ]
+    }
+  ]
+}

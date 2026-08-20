@@ -13,6 +13,23 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{AutoNode, Node, event::EventEnum};
 
+/// 数据文件路径：`AUTO_NODE_DATA_DIR` 目录下的 nodes.json，默认 `src/event/nodes.json`
+fn data_file_path() -> std::path::PathBuf {
+    match std::env::var("AUTO_NODE_DATA_DIR") {
+        Ok(dir) => std::path::PathBuf::from(dir).join("nodes.json"),
+        Err(_) => std::path::PathBuf::from("src/event/nodes.json"),
+    }
+}
+
+/// 将 AutoNode 全量快照写入数据文件（自动创建父目录）
+fn persist(an: &AutoNode) -> Result<(), std::io::Error> {
+    let path = data_file_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    an.to_json(path)
+}
+
 /// 节点摘要（列表用，不含事件配置）
 #[derive(Debug, Clone, Serialize)]
 pub struct NodeSummary {
@@ -70,6 +87,7 @@ async fn create_node(
     };
     let detail = to_detail(&node);
     an.add_node(node);
+    persist(&an).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok((StatusCode::CREATED, Json(detail)))
 }
 
@@ -92,16 +110,32 @@ async fn update_node(
     };
     let detail = to_detail(&node);
     an.add_node(node);
+    persist(&an).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(detail))
 }
 
 /// 启动 Web 服务。端口取环境变量 `AUTO_NODE_PORT`，默认 8080。
+///
+/// 启动时若数据文件存在，则从文件加载 AutoNode 状态；否则使用传入的 `an`。
 pub async fn serve(an: AutoNode) -> Result<(), std::io::Error> {
     let port = std::env::var("AUTO_NODE_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(8080);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
+
+    let path = data_file_path();
+    let an = match AutoNode::from_json(&path) {
+        Ok(loaded) => {
+            println!("Loaded AutoNode data from {}", path.display());
+            loaded
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => an,
+        Err(e) => {
+            eprintln!("Failed to load {}: {e}; starting with given state", path.display());
+            an
+        }
+    };
 
     let app = Router::new()
         .route("/api/nodes", get(list_nodes).post(create_node))
