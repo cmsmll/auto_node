@@ -62,6 +62,11 @@
     padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; outline: none;
   }
   .event-fields input:focus { border-color: #38bdf8; }
+  .event-fields select {
+    padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px;
+    font-size: 13px; background: #fff; outline: none; max-width: 220px;
+  }
+  .event-fields select:focus { border-color: #38bdf8; }
   .del-event {
     border: none; background: #fee2e2; color: #dc2626; border-radius: 6px;
     width: 28px; height: 28px; cursor: pointer; font-size: 14px; flex-shrink: 0;
@@ -91,7 +96,6 @@
     <div class="placeholder" id="placeholder">从左侧选择节点，或点击「新建节点」</div>
     <div class="panel" id="panel" style="display:none">
       <h2 id="panel-title">节点配置</h2>
-      <div class="sub" id="panel-sub">id: -</div>
 
       <div class="field">
         <label for="node-name">节点名称</label>
@@ -115,7 +119,6 @@ const newBtn = document.getElementById("new-node-btn");
 const placeholder = document.getElementById("placeholder");
 const panel = document.getElementById("panel");
 const panelTitle = document.getElementById("panel-title");
-const panelSub = document.getElementById("panel-sub");
 const nameInput = document.getElementById("node-name");
 const eventList = document.getElementById("event-list");
 const addEventBtn = document.getElementById("add-event-btn");
@@ -147,17 +150,17 @@ async function refreshNodes() {
     div.addEventListener("click", () => selectNode(n.id));
     nodeListEl.appendChild(div);
   }
+  refreshGotoSelects();
 }
 
 // ---------- 右侧功能区 ----------
 async function selectNode(id) {
   currentId = id;
-  refreshNodes();
+  await refreshNodes();
   const node = await api("/api/nodes/" + id);
   placeholder.style.display = "none";
   panel.style.display = "block";
   panelTitle.textContent = "节点配置";
-  panelSub.textContent = "id: " + node.id;
   nameInput.value = node.name;
   renderEvents(node.events || []);
   setStatus("");
@@ -178,10 +181,10 @@ function rowFromJson(ev) {
 // 表单行 → 事件 JSON
 function rowToJson(row) {
   const fields = {};
-  for (const input of row.querySelectorAll("input[data-field]")) {
-    const k = input.dataset.field;
-    let v = input.value;
-    if (input.dataset.kind === "number") v = v === "" ? 0 : Number(v);
+  for (const el of row.querySelectorAll("input[data-field], select[data-field]")) {
+    const k = el.dataset.field;
+    let v = el.value;
+    if (el.dataset.kind === "number") v = v === "" ? 0 : Number(v);
     fields[k] = v;
   }
   return { [row.dataset.type]: fields };
@@ -191,8 +194,31 @@ const EVENT_SCHEMA = {
   Print:    [{ field: "message", label: "message", kind: "text" }],
   Interval: [{ field: "interval", label: "interval (ms)", kind: "number" },
              { field: "node_id", label: "node_id", kind: "number" }],
-  Goto:     [{ field: "node_id", label: "node_id", kind: "number" }],
+  Goto:     [{ field: "node_id", label: "目标节点", kind: "select" }],
 };
+
+// 渲染节点下拉：选项为节点标签（附 id 辅助辨识），value 存 node_id
+function buildNodeOptions(selected) {
+  const frag = document.createDocumentFragment();
+  const ph = document.createElement("option");
+  ph.value = ""; ph.textContent = "选择节点…";
+  frag.appendChild(ph);
+  for (const n of nodes) {
+    const opt = document.createElement("option");
+    opt.value = n.id;
+    opt.textContent = n.name + " (#" + n.id + ")";
+    frag.appendChild(opt);
+  }
+  if (selected !== undefined && selected !== "") {
+    const ok = Array.from(frag.children).some(o => o.value === String(selected));
+    if (ok) {
+      // 选中匹配项
+      const selOpt = Array.from(frag.children).find(o => o.value === String(selected));
+      selOpt.selected = true;
+    }
+  }
+  return frag;
+}
 
 function appendEventRow(json) {
   const row = rowFromJson(json);
@@ -229,13 +255,36 @@ function rebuildEventFields(div, values) {
   const wrap = div.querySelector(".event-fields");
   wrap.innerHTML = "";
   for (const def of EVENT_SCHEMA[div.dataset.type]) {
-    const input = document.createElement("input");
-    input.dataset.field = def.field;
-    input.dataset.kind = def.kind;
-    input.placeholder = def.label;
-    input.type = def.kind === "number" ? "number" : "text";
-    if (values && values[def.field] !== undefined) input.value = values[def.field];
-    wrap.appendChild(input);
+    let el;
+    if (def.kind === "select") {
+      el = document.createElement("select");
+      el.dataset.field = def.field;
+      el.dataset.kind = "number"; // 值即 node_id（数字）
+      el.append(buildNodeOptions(values && values[def.field]));
+      el.disabled = nodes.length === 0;
+    } else {
+      el = document.createElement("input");
+      el.dataset.field = def.field;
+      el.dataset.kind = def.kind;
+      el.placeholder = def.label;
+      el.type = def.kind === "number" ? "number" : "text";
+      if (values && values[def.field] !== undefined) el.value = values[def.field];
+    }
+    wrap.appendChild(el);
+  }
+}
+
+// 节点列表变化后同步所有 Goto 下拉（保留当前选中值），不重渲染整行
+function refreshGotoSelects() {
+  if (panel.style.display === "none") return;
+  for (const row of eventList.querySelectorAll(".event-row")) {
+    if (row.dataset.type !== "Goto") continue;
+    const sel = row.querySelector('select[data-field="node_id"]');
+    if (!sel) continue;
+    const prev = sel.value;
+    sel.innerHTML = "";
+    sel.append(buildNodeOptions(prev));
+    sel.disabled = nodes.length === 0;
   }
 }
 
