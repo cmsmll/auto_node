@@ -79,6 +79,11 @@
     font-size: 13px; background: #fff; outline: none; max-width: 220px;
   }
   .event-fields select:focus { border-color: #38bdf8; }
+  .event-fields textarea {
+    padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px;
+    font-size: 13px; outline: none; resize: vertical; min-width: 200px; font-family: inherit;
+  }
+  .event-fields textarea:focus { border-color: #38bdf8; }
   .del-event {
     border: none; background: #fee2e2; color: #dc2626; border-radius: 6px;
     width: 28px; height: 28px; cursor: pointer; font-size: 14px; flex-shrink: 0;
@@ -150,7 +155,6 @@ const newBtn = document.getElementById("new-node-btn");
 const runBtn = document.getElementById("run-btn");
 const placeholder = document.getElementById("placeholder");
 const panel = document.getElementById("panel");
-const panelTitle = document.getElementById("panel-title");
 const nameInput = document.getElementById("node-name");
 const eventList = document.getElementById("event-list");
 const addEventBtn = document.getElementById("add-event-btn");
@@ -162,19 +166,31 @@ const startSelect = document.getElementById("start-node-select");
 const startSaveBtn = document.getElementById("start-save-btn");
 const startStatus = document.getElementById("start-status");
 
-let currentId = null;   // 当前选中节点 id
-let nodes = [];         // 节点摘要缓存
+let state = { start: null, nodes: [] }; // 整份 AutoNode 数据（前端数据结构）
+let currentId = null;                   // 当前选中节点 id
 
-// ---------- API ----------
+// ---------- 数据存取（整份 JSON） ----------
 async function api(path, options) {
   const res = await fetch(path, options);
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 }
 
+async function loadData() {
+  state = await api("/api/data");
+}
+
+async function saveData() {
+  await api("/api/data", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(state),
+  });
+}
+
 // ---------- 左侧导航栏 ----------
-async function refreshNodes() {
-  nodes = await api("/api/nodes");
+function refreshNodes() {
+  const nodes = state.nodes;
   nodeListEl.innerHTML = "";
   if (nodes.length === 0) {
     nodeListEl.innerHTML = '<div class="empty">暂无节点，点击「新建节点」创建</div>';
@@ -192,14 +208,14 @@ async function refreshNodes() {
 }
 
 // ---------- 右侧功能区 ----------
-async function selectNode(id) {
+function selectNode(id) {
   currentId = id;
-  await refreshNodes();
-  const node = await api("/api/nodes/" + id);
+  refreshNodes();
+  const node = state.nodes.find(n => n.id === id);
+  if (!node) return;
   placeholder.style.display = "none";
   startPanel.style.display = "none";
   panel.style.display = "block";
-  panelTitle.textContent = "节点配置";
   nameInput.value = node.name;
   renderEvents(node.events || []);
   setStatus("");
@@ -216,7 +232,7 @@ function renderEvents(events) {
 function rebuildStartSelect(selected) {
   startSelect.innerHTML = "";
   startSelect.append(buildNodeOptions(selected, "未设置"));
-  startSelect.disabled = nodes.length === 0;
+  startSelect.disabled = state.nodes.length === 0;
 }
 
 // 节点列表变化后同步启动节点下拉（仅面板可见时，保留当前选中值）
@@ -226,35 +242,40 @@ function refreshStartSelect() {
   rebuildStartSelect(prev);
 }
 
-async function showStartPanel() {
+function showStartPanel() {
   currentId = null;
   placeholder.style.display = "none";
   panel.style.display = "none";
   startPanel.style.display = "block";
-  await refreshNodes(); // 清左侧高亮并同步下拉
-  rebuildStartSelect(undefined);
+  refreshNodes(); // 清左侧高亮并同步下拉
+  rebuildStartSelect(state.start);
   startStatus.textContent = "";
-  const res = await api("/api/start");
-  rebuildStartSelect(res.start);
 }
 
 brandTitle.addEventListener("click", showStartPanel);
 
 startSaveBtn.addEventListener("click", async () => {
   const v = startSelect.value;
+  state.start = v === "" ? null : Number(v);
   startStatus.classList.remove("error");
   try {
-    await api("/api/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ start: v === "" ? null : Number(v) }),
-    });
+    await saveData();
     startStatus.textContent = "已保存";
   } catch (e) {
     startStatus.textContent = "保存失败: " + e.message;
     startStatus.classList.add("error");
   }
 });
+
+// ---------- 事件编辑 ----------
+const EVENT_SCHEMA = {
+  Print:    [{ field: "message", label: "message", kind: "text" }],
+  Interval: [{ field: "interval", label: "interval (ms)", kind: "number" },
+             { field: "node_id", label: "node_id", kind: "number" }],
+  Goto:     [{ field: "node_id", label: "目标节点", kind: "select" }],
+  Shell:    [{ field: "command", label: "command", kind: "text" },
+             { field: "args", label: "args（每行一个）", kind: "textarea" }],
+};
 
 // 事件 JSON（externally tagged）→ 表单行
 function rowFromJson(ev) {
@@ -265,21 +286,15 @@ function rowFromJson(ev) {
 // 表单行 → 事件 JSON
 function rowToJson(row) {
   const fields = {};
-  for (const el of row.querySelectorAll("input[data-field], select[data-field]")) {
+  for (const el of row.querySelectorAll("input[data-field], select[data-field], textarea[data-field]")) {
     const k = el.dataset.field;
     let v = el.value;
     if (el.dataset.kind === "number") v = v === "" ? 0 : Number(v);
+    else if (el.dataset.kind === "textarea") v = v.split("\n").map(s => s.trim()).filter(s => s !== "");
     fields[k] = v;
   }
   return { [row.dataset.type]: fields };
 }
-
-const EVENT_SCHEMA = {
-  Print:    [{ field: "message", label: "message", kind: "text" }],
-  Interval: [{ field: "interval", label: "interval (ms)", kind: "number" },
-             { field: "node_id", label: "node_id", kind: "number" }],
-  Goto:     [{ field: "node_id", label: "目标节点", kind: "select" }],
-};
 
 // 渲染节点下拉：选项为节点标签（附 id 辅助辨识），value 存 node_id
 function buildNodeOptions(selected, placeholderText) {
@@ -287,19 +302,15 @@ function buildNodeOptions(selected, placeholderText) {
   const ph = document.createElement("option");
   ph.value = ""; ph.textContent = placeholderText || "选择节点…";
   frag.appendChild(ph);
-  for (const n of nodes) {
+  for (const n of state.nodes) {
     const opt = document.createElement("option");
     opt.value = n.id;
     opt.textContent = n.name + " (#" + n.id + ")";
     frag.appendChild(opt);
   }
   if (selected !== undefined && selected !== "") {
-    const ok = Array.from(frag.children).some(o => o.value === String(selected));
-    if (ok) {
-      // 选中匹配项
-      const selOpt = Array.from(frag.children).find(o => o.value === String(selected));
-      selOpt.selected = true;
-    }
+    const selOpt = Array.from(frag.children).find(o => o.value === String(selected));
+    if (selOpt) selOpt.selected = true;
   }
   return frag;
 }
@@ -345,7 +356,15 @@ function rebuildEventFields(div, values) {
       el.dataset.field = def.field;
       el.dataset.kind = "number"; // 值即 node_id（数字）
       el.append(buildNodeOptions(values && values[def.field]));
-      el.disabled = nodes.length === 0;
+      el.disabled = state.nodes.length === 0;
+    } else if (def.kind === "textarea") {
+      el = document.createElement("textarea");
+      el.dataset.field = def.field;
+      el.dataset.kind = def.kind;
+      el.placeholder = def.label;
+      el.rows = 2;
+      const v = values && values[def.field];
+      if (v !== undefined) el.value = Array.isArray(v) ? v.join("\n") : String(v);
     } else {
       el = document.createElement("input");
       el.dataset.field = def.field;
@@ -368,7 +387,7 @@ function refreshGotoSelects() {
     const prev = sel.value;
     sel.innerHTML = "";
     sel.append(buildNodeOptions(prev));
-    sel.disabled = nodes.length === 0;
+    sel.disabled = state.nodes.length === 0;
   }
 }
 
@@ -377,13 +396,12 @@ newBtn.addEventListener("click", async () => {
   const name = prompt("输入新节点名称：", "新节点");
   if (name === null) return;
   try {
-    const node = await api("/api/nodes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name || "未命名" }),
-    });
-    await refreshNodes();
-    await selectNode(node.id);
+    // id 由前端分配：从 0 起按节点数量连续排列
+    const node = { id: state.nodes.length, name: name || "未命名", events: [] };
+    state.nodes.push(node);
+    await saveData();
+    refreshNodes();
+    selectNode(node.id);
     setStatus("节点已创建");
   } catch (e) { setStatus("创建失败: " + e.message, true); }
 });
@@ -420,13 +438,13 @@ saveBtn.addEventListener("click", async () => {
   for (const row of eventList.querySelectorAll(".event-row")) {
     events.push(rowToJson(row));
   }
+  const node = state.nodes.find(n => n.id === currentId);
+  if (!node) return;
+  node.name = nameInput.value || "未命名";
+  node.events = events;
   try {
-    await api("/api/nodes/" + currentId, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: nameInput.value || "未命名", events }),
-    });
-    await refreshNodes();
+    await saveData();
+    refreshNodes();
     setStatus("已保存");
   } catch (e) { setStatus("保存失败: " + e.message, true); }
 });
@@ -436,7 +454,9 @@ function setStatus(msg, isError) {
   statusEl.classList.toggle("error", !!isError);
 }
 
-refreshNodes().catch(e => setStatus("加载失败: " + e.message, true));
+loadData()
+  .then(refreshNodes)
+  .catch(e => setStatus("加载失败: " + e.message, true));
 </script>
 </body>
 </html>

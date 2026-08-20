@@ -40,3 +40,25 @@ impl Event for Goto {
         }
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Shell {
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+impl Event for Shell {
+    fn run(&self, _ctx: &Context) {
+        match std::process::Command::new(&self.command).args(&self.args).output() {
+            Ok(output) => {
+                if !output.stdout.is_empty() {
+                    println!("Command output: {}", String::from_utf8_lossy(&output.stdout));
+                }
+                if !output.stderr.is_empty() {
+                    eprintln!("Command stderr: {}", String::from_utf8_lossy(&output.stderr));
+                }
+            }
+            Err(e) => eprintln!("Failed to run command `{}`: {e}", self.command),
+        }
+    }
+}

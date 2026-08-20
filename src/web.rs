@@ -1,4 +1,4 @@
-//! Web 可视化操作界面：axum 服务 + 静态页面 + 节点/事件 REST API
+//! Web 可视化操作界面：axum 服务 + 静态页面 + 整份 JSON 数据存取 API
 
 use std::{
     net::SocketAddr,
@@ -7,14 +7,13 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, post},
 };
-use serde::{Deserialize, Serialize};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{AutoNode, Node, event::EventEnum};
+use crate::{AutoNode, AutoNodeFile};
 
 /// 运行状态标志：防止重复触发执行器
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -36,91 +35,30 @@ fn persist(an: &AutoNode) -> Result<(), std::io::Error> {
     an.to_json(path)
 }
 
-/// 节点摘要（列表用，不含事件配置）
-#[derive(Debug, Clone, Serialize)]
-pub struct NodeSummary {
-    pub id: usize,
-    pub name: String,
+/// GET /api/data：返回整份 AutoNode 数据（前端数据结构 {start, nodes}）
+async fn get_data(State(an): State<AutoNode>) -> Json<AutoNodeFile> {
+    Json(an.to_file())
 }
 
-/// 节点详情（含事件配置）
-#[derive(Debug, Clone, Serialize)]
-pub struct NodeDetail {
-    pub id: usize,
-    pub name: String,
-    pub events: Vec<EventEnum>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct NewNodeRequest {
-    pub name: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpdateNodeRequest {
-    pub name: String,
-    pub events: Vec<EventEnum>,
-}
-
-fn to_detail(node: &Node) -> NodeDetail {
-    NodeDetail {
-        id: node.id,
-        name: node.name.clone(),
-        events: node.event.clone(),
+/// POST /api/data：接收整份 AutoNode 数据，清空重建状态并落盘
+async fn set_data(
+    State(an): State<AutoNode>,
+    Json(file): Json<AutoNodeFile>,
+) -> Result<Json<AutoNodeFile>, StatusCode> {
+    an.clear();
+    for node in file.nodes {
+        an.add_node(crate::Node {
+            id: node.id,
+            name: node.name,
+            event: node.events,
+        });
     }
-}
-
-async fn list_nodes(State(an): State<AutoNode>) -> Json<Vec<NodeSummary>> {
-    let nodes = an
-        .nodes()
-        .into_iter()
-        .map(|n| NodeSummary {
-            id: n.id,
-            name: n.name,
-        })
-        .collect();
-    Json(nodes)
-}
-
-async fn create_node(
-    State(an): State<AutoNode>,
-    Json(req): Json<NewNodeRequest>,
-) -> Result<(StatusCode, Json<NodeDetail>), StatusCode> {
-    let node = Node {
-        id: an.next_id(),
-        name: req.name,
-        event: Vec::new(),
-    };
-    let detail = to_detail(&node);
-    an.add_node(node);
+    an.set_start(file.start);
     persist(&an).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok((StatusCode::CREATED, Json(detail)))
+    Ok(Json(an.to_file()))
 }
 
-async fn get_node(
-    State(an): State<AutoNode>,
-    Path(id): Path<usize>,
-) -> Result<Json<NodeDetail>, StatusCode> {
-    an.get_node(id).map(|n| Json(to_detail(&n))).ok_or(StatusCode::NOT_FOUND)
-}
-
-async fn update_node(
-    State(an): State<AutoNode>,
-    Path(id): Path<usize>,
-    Json(req): Json<UpdateNodeRequest>,
-) -> Result<Json<NodeDetail>, StatusCode> {
-    let node = Node {
-        id,
-        name: req.name,
-        event: req.events,
-    };
-    let detail = to_detail(&node);
-    an.add_node(node);
-    persist(&an).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(detail))
-}
-
-/// 触发 AutoNode 执行器：在独立线程运行 `an.run()`。
+/// POST /api/run：触发 AutoNode 执行器，在独立线程运行 `an.run()`。
 /// 已在运行（含节点图无限循环）时返回 409。
 async fn run(State(an): State<AutoNode>) -> Result<StatusCode, StatusCode> {
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -131,29 +69,6 @@ async fn run(State(an): State<AutoNode>) -> Result<StatusCode, StatusCode> {
         RUNNING.store(false, Ordering::SeqCst);
     });
     Ok(StatusCode::ACCEPTED)
-}
-
-#[derive(Debug, Serialize)]
-pub struct StartResponse {
-    pub start: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct StartRequest {
-    pub start: Option<usize>,
-}
-
-async fn get_start(State(an): State<AutoNode>) -> Json<StartResponse> {
-    Json(StartResponse { start: an.start() })
-}
-
-async fn set_start(
-    State(an): State<AutoNode>,
-    Json(req): Json<StartRequest>,
-) -> Result<Json<StartResponse>, StatusCode> {
-    an.set_start(req.start);
-    persist(&an).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(StartResponse { start: an.start() }))
 }
 
 /// 启动 Web 服务。端口取环境变量 `AUTO_NODE_PORT`，默认 8080。
@@ -180,10 +95,8 @@ pub async fn serve(an: AutoNode) -> Result<(), std::io::Error> {
     };
 
     let app = Router::new()
-        .route("/api/nodes", get(list_nodes).post(create_node))
-        .route("/api/nodes/{id}", get(get_node).put(update_node))
+        .route("/api/data", get(get_data).post(set_data))
         .route("/api/run", post(run))
-        .route("/api/start", get(get_start).post(set_start))
         .fallback_service(
             ServeDir::new("static").not_found_service(ServeFile::new("static/index.html")),
         )

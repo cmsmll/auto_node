@@ -15,6 +15,7 @@ pub enum EventEnum {
     Goto(base::Goto),
     Print(base::Print),
     Interval(base::Interval),
+    Shell(base::Shell),
 }
 
 #[enum_dispatch]

@@ -35,16 +35,6 @@ impl AutoNode {
         }
     }
 
-    /// 生成下一个节点 id：当前节点集合最大 id + 1（空集合时为 0）
-    pub fn next_id(&self) -> usize {
-        self.inner
-            .nodes
-            .lock()
-            .keys()
-            .max()
-            .map_or(0, |max| max + 1)
-    }
-
     /// 设置启动节点。`None` 表示清除启动节点（`run()` 不执行任何节点）。
     pub fn set_start(&self, start: Option<usize>) {
         self.inner.start.store(start.unwrap_or(NO_START), Ordering::SeqCst);
@@ -59,6 +49,11 @@ impl AutoNode {
     pub fn add_node(&self, node: Node) {
         let node = Arc::new(node);
         self.inner.nodes.lock().insert(node.id, node);
+    }
+
+    /// 清空全部节点（配合整份 JSON 重建）
+    pub fn clear(&self) {
+        self.inner.nodes.lock().clear();
     }
 
     pub fn get_node(&self, id: usize) -> Option<Arc<Node>> {
@@ -78,14 +73,8 @@ impl AutoNode {
         nodes
     }
 
-    /// 从 JSON 文件加载 AutoNode 完整状态（含 start/count/节点）。
-    ///
-    /// 文件格式为前端数据结构（节点事件字段名为 `events`，见 [`AutoNodeFile`]）。
-    /// 文件不存在、读取失败或 JSON 格式非法时返回 [`std::io::Error`]。
-    pub fn from_json<P: AsRef<std::path::Path>>(file_path: P) -> Result<Self, std::io::Error> {
-        let data = std::fs::read_to_string(file_path)?;
-        let file: AutoNodeFile = serde_json::from_str(&data)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    /// 由整份文件结构（前端数据结构）构建 AutoNode
+    pub fn from_file(file: AutoNodeFile) -> Self {
         let an = AutoNode::default();
         for node in file.nodes {
             an.add_node(Node {
@@ -95,12 +84,12 @@ impl AutoNode {
             });
         }
         an.set_start(file.start);
-        Ok(an)
+        an
     }
 
-    /// 将 AutoNode 完整状态（含 start/节点）以前端数据结构序列化写入 JSON 文件。
-    pub fn to_json<P: AsRef<std::path::Path>>(&self, file_path: P) -> Result<(), std::io::Error> {
-        let file = AutoNodeFile {
+    /// 导出为整份文件结构（前端数据结构）
+    pub fn to_file(&self) -> AutoNodeFile {
+        AutoNodeFile {
             start: self.start(),
             nodes: self
                 .nodes()
@@ -111,8 +100,23 @@ impl AutoNode {
                     events: n.event,
                 })
                 .collect(),
-        };
-        let data = serde_json::to_string_pretty(&file)
+        }
+    }
+
+    /// 从 JSON 文件加载 AutoNode 完整状态（含 start/节点）。
+    ///
+    /// 文件格式为前端数据结构（节点事件字段名为 `events`，见 [`AutoNodeFile`]）。
+    /// 文件不存在、读取失败或 JSON 格式非法时返回 [`std::io::Error`]。
+    pub fn from_json<P: AsRef<std::path::Path>>(file_path: P) -> Result<Self, std::io::Error> {
+        let data = std::fs::read_to_string(file_path)?;
+        let file: AutoNodeFile = serde_json::from_str(&data)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        Ok(Self::from_file(file))
+    }
+
+    /// 将 AutoNode 完整状态（含 start/节点）以前端数据结构序列化写入 JSON 文件。
+    pub fn to_json<P: AsRef<std::path::Path>>(&self, file_path: P) -> Result<(), std::io::Error> {
+        let data = serde_json::to_string_pretty(&self.to_file())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         std::fs::write(file_path, data)
     }
