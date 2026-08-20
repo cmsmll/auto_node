@@ -93,8 +93,13 @@
   .btn-primary:hover { opacity: .85; }
   .btn-ghost { background: #e2e8f0; color: #334155; }
   .btn-ghost:hover { opacity: .8; }
-  #status { margin-top: 12px; font-size: 13px; color: #16a34a; min-height: 18px; }
-  #status.error { color: #dc2626; }
+  #status, #start-status { margin-top: 12px; font-size: 13px; color: #16a34a; min-height: 18px; }
+  #status.error, #start-status.error { color: #dc2626; }
+  .field select {
+    width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+    font-size: 14px; background: #fff; outline: none;
+  }
+  .field select:focus { border-color: #38bdf8; }
 </style>
 </head>
 <body>
@@ -125,6 +130,17 @@
       </div>
       <div id="status"></div>
     </div>
+    <div class="panel" id="start-panel" style="display:none">
+      <h2 id="start-panel-title">AutoNode 配置</h2>
+      <div class="field">
+        <label for="start-node-select">启动节点</label>
+        <select id="start-node-select"></select>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="start-save-btn">保存</button>
+      </div>
+      <div id="start-status"></div>
+    </div>
   </main>
 
 <script>
@@ -140,6 +156,11 @@ const eventList = document.getElementById("event-list");
 const addEventBtn = document.getElementById("add-event-btn");
 const saveBtn = document.getElementById("save-btn");
 const statusEl = document.getElementById("status");
+const brandTitle = document.querySelector(".brand-title");
+const startPanel = document.getElementById("start-panel");
+const startSelect = document.getElementById("start-node-select");
+const startSaveBtn = document.getElementById("start-save-btn");
+const startStatus = document.getElementById("start-status");
 
 let currentId = null;   // 当前选中节点 id
 let nodes = [];         // 节点摘要缓存
@@ -167,6 +188,7 @@ async function refreshNodes() {
     nodeListEl.appendChild(div);
   }
   refreshGotoSelects();
+  refreshStartSelect();
 }
 
 // ---------- 右侧功能区 ----------
@@ -175,6 +197,7 @@ async function selectNode(id) {
   await refreshNodes();
   const node = await api("/api/nodes/" + id);
   placeholder.style.display = "none";
+  startPanel.style.display = "none";
   panel.style.display = "block";
   panelTitle.textContent = "节点配置";
   nameInput.value = node.name;
@@ -187,6 +210,51 @@ function renderEvents(events) {
   for (const ev of events) appendEventRow(ev);
   if (events.length === 0) eventList.innerHTML = '<div class="sub" style="margin:0">该节点暂无事件</div>';
 }
+
+// ---------- AutoNode 配置面板 ----------
+// 重建启动节点下拉；selected 为当前 start id，指向不存在的 id 时回退「未设置」
+function rebuildStartSelect(selected) {
+  startSelect.innerHTML = "";
+  startSelect.append(buildNodeOptions(selected, "未设置"));
+  startSelect.disabled = nodes.length === 0;
+}
+
+// 节点列表变化后同步启动节点下拉（仅面板可见时，保留当前选中值）
+function refreshStartSelect() {
+  if (startPanel.style.display === "none") return;
+  const prev = startSelect.value;
+  rebuildStartSelect(prev);
+}
+
+async function showStartPanel() {
+  currentId = null;
+  placeholder.style.display = "none";
+  panel.style.display = "none";
+  startPanel.style.display = "block";
+  await refreshNodes(); // 清左侧高亮并同步下拉
+  rebuildStartSelect(undefined);
+  startStatus.textContent = "";
+  const res = await api("/api/start");
+  rebuildStartSelect(res.start);
+}
+
+brandTitle.addEventListener("click", showStartPanel);
+
+startSaveBtn.addEventListener("click", async () => {
+  const v = startSelect.value;
+  startStatus.classList.remove("error");
+  try {
+    await api("/api/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ start: v === "" ? null : Number(v) }),
+    });
+    startStatus.textContent = "已保存";
+  } catch (e) {
+    startStatus.textContent = "保存失败: " + e.message;
+    startStatus.classList.add("error");
+  }
+});
 
 // 事件 JSON（externally tagged）→ 表单行
 function rowFromJson(ev) {
@@ -214,10 +282,10 @@ const EVENT_SCHEMA = {
 };
 
 // 渲染节点下拉：选项为节点标签（附 id 辅助辨识），value 存 node_id
-function buildNodeOptions(selected) {
+function buildNodeOptions(selected, placeholderText) {
   const frag = document.createDocumentFragment();
   const ph = document.createElement("option");
-  ph.value = ""; ph.textContent = "选择节点…";
+  ph.value = ""; ph.textContent = placeholderText || "选择节点…";
   frag.appendChild(ph);
   for (const n of nodes) {
     const opt = document.createElement("option");

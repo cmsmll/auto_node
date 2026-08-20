@@ -19,11 +19,11 @@ use crate::{AutoNode, Node, event::EventEnum};
 /// 运行状态标志：防止重复触发执行器
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// 数据文件路径：`AUTO_NODE_DATA_DIR` 目录下的 nodes.json，默认 `src/static/nodes.json`
-fn data_file_path() -> std::path::PathBuf {
+/// 数据文件路径：`AUTO_NODE_DATA_DIR` 目录下的 nodes.json，默认 `static/nodes.json`
+pub fn data_file_path() -> std::path::PathBuf {
     match std::env::var("AUTO_NODE_DATA_DIR") {
         Ok(dir) => std::path::PathBuf::from(dir).join("nodes.json"),
-        Err(_) => std::path::PathBuf::from("src/static/nodes.json"),
+        Err(_) => std::path::PathBuf::from("static/nodes.json"),
     }
 }
 
@@ -133,6 +133,29 @@ async fn run(State(an): State<AutoNode>) -> Result<StatusCode, StatusCode> {
     Ok(StatusCode::ACCEPTED)
 }
 
+#[derive(Debug, Serialize)]
+pub struct StartResponse {
+    pub start: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StartRequest {
+    pub start: Option<usize>,
+}
+
+async fn get_start(State(an): State<AutoNode>) -> Json<StartResponse> {
+    Json(StartResponse { start: an.start() })
+}
+
+async fn set_start(
+    State(an): State<AutoNode>,
+    Json(req): Json<StartRequest>,
+) -> Result<Json<StartResponse>, StatusCode> {
+    an.set_start(req.start);
+    persist(&an).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(StartResponse { start: an.start() }))
+}
+
 /// 启动 Web 服务。端口取环境变量 `AUTO_NODE_PORT`，默认 8080。
 ///
 /// 启动时若数据文件存在，则从文件加载 AutoNode 状态；否则使用传入的 `an`。
@@ -160,6 +183,7 @@ pub async fn serve(an: AutoNode) -> Result<(), std::io::Error> {
         .route("/api/nodes", get(list_nodes).post(create_node))
         .route("/api/nodes/{id}", get(get_node).put(update_node))
         .route("/api/run", post(run))
+        .route("/api/start", get(get_start).post(set_start))
         .fallback_service(
             ServeDir::new("static").not_found_service(ServeFile::new("static/index.html")),
         )
