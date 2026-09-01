@@ -49,6 +49,7 @@ pub struct Shell {
 
 impl Event for Shell {
     fn run(&self, _ctx: &Context) {
+        println!("Running command: {} {:?}", self.command, self.args);
         match std::process::Command::new(&self.command).args(&self.args).output() {
             Ok(output) => {
                 if !output.stdout.is_empty() {

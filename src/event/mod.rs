@@ -1,4 +1,5 @@
 pub mod base;
+pub mod node;
 
 use std::sync::Arc;
 

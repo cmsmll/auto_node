@@ -1,6 +1,5 @@
 {
-  "start": 1,
-  "count": 3,
+  "start": 0,
   "nodes": [
     {
       "id": 0,
@@ -9,18 +8,6 @@
         {
           "Print": {
             "message": "Hello, World!"
-          }
-        }
-      ]
-    },
-    {
-      "id": 1,
-      "name": "interval",
-      "events": [
-        {
-          "Interval": {
-            "interval": 1000,
-            "node_id": 0
           }
         },
         {
@@ -31,12 +18,33 @@
       ]
     },
     {
-      "id": 2,
-      "name": "持久化测试",
+      "id": 1,
+      "name": "测试任务2",
       "events": [
         {
           "Print": {
-            "message": "数据已持久化"
+            "message": "测试任务2"
+          }
+        },
+        {
+          "Goto": {
+            "node_id": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "打开网页",
+      "events": [
+        {
+          "Shell": {
+            "command": "pwsh",
+            "args": [
+              "-Command",
+              "start",
+              "https://www.bilibili.com"
+            ]
           }
         }
       ]

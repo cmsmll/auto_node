@@ -62,13 +62,7 @@ impl AutoNode {
 
     /// 返回全部节点的副本（按 id 升序）
     pub fn nodes(&self) -> Vec<Node> {
-        let mut nodes: Vec<Node> = self
-            .inner
-            .nodes
-            .lock()
-            .values()
-            .map(|node| (**node).clone())
-            .collect();
+        let mut nodes: Vec<Node> = self.inner.nodes.lock().values().map(|node| (**node).clone()).collect();
         nodes.sort_unstable_by_key(|node| node.id);
         nodes
     }
@@ -94,11 +88,7 @@ impl AutoNode {
             nodes: self
                 .nodes()
                 .into_iter()
-                .map(|n| NodeFile {
-                    id: n.id,
-                    name: n.name,
-                    events: n.event,
-                })
+                .map(|n| NodeFile { id: n.id, name: n.name, events: n.event })
                 .collect(),
         }
     }
@@ -109,15 +99,14 @@ impl AutoNode {
     /// 文件不存在、读取失败或 JSON 格式非法时返回 [`std::io::Error`]。
     pub fn from_json<P: AsRef<std::path::Path>>(file_path: P) -> Result<Self, std::io::Error> {
         let data = std::fs::read_to_string(file_path)?;
-        let file: AutoNodeFile = serde_json::from_str(&data)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let file: AutoNodeFile =
+            serde_json::from_str(&data).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(Self::from_file(file))
     }
 
     /// 将 AutoNode 完整状态（含 start/节点）以前端数据结构序列化写入 JSON 文件。
     pub fn to_json<P: AsRef<std::path::Path>>(&self, file_path: P) -> Result<(), std::io::Error> {
-        let data = serde_json::to_string_pretty(&self.to_file())
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let data = serde_json::to_string_pretty(&self.to_file()).map_err(std::io::Error::other)?;
         std::fs::write(file_path, data)
     }
 }
@@ -151,4 +140,3 @@ pub struct AutoNodeFile {
     pub start: Option<usize>,
     pub nodes: Vec<NodeFile>,
 }
-
